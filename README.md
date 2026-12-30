@@ -1,49 +1,64 @@
-# aspnet-decompression-guard
+# Trysac.AspnetDecompressionGuard
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/Trysac/u609-aspnet-decompression-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u609-aspnet-decompression-guard/actions/workflows/ci.yml)
+Request decompression for ASP.NET Core with limits on size, ratio and nested encodings that stop decompression bombs early. A few kilobytes of gzip can expand to gigabytes and exhaust the server; the middleware decompresses the body as a stream and stops as soon as a size or ratio limit is passed. It decodes `gzip`, `br`, `deflate` and, when the platform provides `System.IO.Compression.ZstandardStream` (.NET 11), `zstd`. The `zstd` path has not been run in the tests on .NET 10, which has no such type; there, `zstd` is an unknown encoding and gets `415`.
 
-Request decompression for ASP.NET Core with limits on size, ratio and nested encodings that stop decompression bombs early
+## Installation
 
-## Problem
+The package is not published to NuGet. Clone the repository and reference the project:
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
-
-## Install
-
-NuGet package `Trysac.AspnetDecompressionGuard`. Until it is published to nuget.org, build it from a release
-tag with `dotnet pack src/Library.csproj`, then reference the package:
-
-```xml
-<PackageReference Include="Trysac.AspnetDecompressionGuard" Version="0.1.0" />
+```bash
+git clone https://github.com/Trysac/u609-aspnet-decompression-guard.git
+dotnet add <your project> reference u609-aspnet-decompression-guard/src/Library.csproj
 ```
-
-Requires .NET 10 or newer. No dependencies outside the base class library.
 
 ## Usage
 
 ```csharp
 using Trysac.AspnetDecompressionGuard;
-
-// Normalize trims surrounding whitespace and lower-cases the text.
-var name = Text.Normalize("  Hello World "); // "hello world"
-
-// Blank input is rejected explicitly instead of returning an empty string.
-Text.Normalize("   "); // throws BlankInputException ("input is blank")
+var app = WebApplication.CreateBuilder(args).Build();
+app.UseDecompressionGuard();
+app.MapPost("/echo", async context =>
+{
+    using var reader = new StreamReader(context.Request.Body);
+    await context.Response.WriteAsync(await reader.ReadToEndAsync());
+});
+app.Run();
 ```
 
-## Documentation
+The middleware decodes the request body and replaces `HttpContext.Request.Body` with a `GuardedStream` that enforces the limits. Requests without `Content-Encoding` pass unchanged with the same body stream instance. `Content-Encoding` and `Content-Length` are removed from the request after decoding. The original body stream is restored, and the decoders are disposed, when the rest of the pipeline returns.
 
-- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
-- [Testing](docs/TESTING.md) and [security](docs/SECURITY.md)
-- [Project record](docs/PROJECT.md) and [stack](docs/STACK.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
+`deflate` means the zlib format, as RFC 9110 defines it; raw deflate data without the zlib header is rejected as corrupt.
+
+Public API:
+
+- `UseDecompressionGuard()` adds `DecompressionGuardMiddleware` with default options; `UseDecompressionGuard(DecompressionGuardOptions)` uses the supplied options.
+- `DecompressionGuardOptions`: `MaxDecompressedBytes` (default 1 GiB), `MaxRatio` (default 100), `RatioThresholdBytes` (default 65,536), `MaxEncodings` (default 1). Invalid values throw `ArgumentOutOfRangeException` when the pipeline is built.
+- `GuardedStream`: read-only `Stream` exposed as `Request.Body`; limits are checked on each `Read`/`ReadAsync`.
+- Errors: `413 Payload Too Large` for size or ratio; `415 Unsupported Media Type` for more than `MaxEncodings` values or an unknown encoding (with an `Accept-Encoding` header listing supported values); `400 Bad Request` for corrupt compressed data. A truncated body is not reported: the .NET decoders end the stream without an error, so the endpoint reads the part that arrived. Responses are `application/problem+json` with `type`, `title`, `status` and extension `limit`; they never contain body bytes. If the endpoint already started its response, the status cannot change: the read fails, the response keeps its status, and the rejection is logged and counted.
+- Metric: each rejection increments the `decompression_guard.rejected` counter with tag `reason` (`size`, `ratio`, `too_many_encodings`, `unsupported_encoding`, `corrupt_body`).
+
+## Why does the project reference `Microsoft.AspNetCore.OpenApi`?
+
+The project file has no `FrameworkReference`; the ASP.NET Core shared framework arrives transitively through the package `Microsoft.AspNetCore.OpenApi`. This keeps the project self-contained and compatible with .NET 10's minimal hosting model.
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+```bash
+dotnet restore Library.sln --locked-mode
+dotnet test Library.sln
+dotnet run --project scripts/Check --
+```
+
+The middleware tests run a real ASP.NET Core pipeline with `Microsoft.AspNetCore.TestHost` and use no network.
+
+## Conformance suite
+
+A conformance suite was not run: no external conformance tool is used for this project. `ci/conformance-setup.sh` installs nothing and exits 0; there is no downloaded artefact whose SHA-256 checksum could be pinned.
+
+## Threat model
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the defended and not-defended cases and the real limits.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+MIT

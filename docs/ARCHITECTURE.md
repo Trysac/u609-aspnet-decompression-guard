@@ -1,31 +1,34 @@
 # Architecture
 
-## Purpose
+## Request flow
 
-`Trysac.AspnetDecompressionGuard` is a small, dependency-free .NET library: Request decompression for ASP.NET Core with limits on size, ratio and nested encodings that stop decompression bombs early
+1. `UseDecompressionGuard` adds `DecompressionGuardMiddleware`, which validates its options once.
+2. A request without `Content-Encoding` goes to the next middleware unchanged.
+3. More values than `MaxEncodings`, or an unknown value, is rejected with `415` before anything is decoded.
+4. The middleware wraps the request body and puts the result in `Request.Body`:
 
-## Shape
+   ```text
+   request body -> CountingStream -> decoder -> GuardedStream -> endpoint
+   ```
 
-```text
-caller code --> namespace Trysac.AspnetDecompressionGuard (src/)
-                    |
-                    +-- static classes with pure functions; no I/O, no global mutable state
-                    +-- internal helpers (optional)
-```
+   With several encodings, `decoder -> GuardedStream` repeats once per encoding, last encoding first.
+5. The endpoint reads the body. Decoding is lazy: nothing is decompressed until it reads.
+6. Failures raised by a read return to the middleware, which writes the problem document.
+7. The original body is restored and the decoders are disposed, also after a failure.
 
-- **Public API**: every `public` type and member of the assembly. `internal` types may change
-  without a major version.
-- **Errors**: invalid input throws an `ArgumentException` subclass of the library (such as
-  `BlankInputException`) documented with `<exception>`; null arguments throw
-  `ArgumentNullException`. The library never writes to the console or exits.
-- **Side effects**: none. If a feature needs I/O, accept a `Stream`, a `TextReader` or a small
-  interface instead of opening resources, and record the choice in an ADR.
+## Components
 
-## Quality contract
-
-`scripts/Check/` is the single definition of the gates; `fabrica.json` tells the factory and CI how
-to run it. See [TESTING.md](TESTING.md).
+| File                              | Responsibility                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| `DecompressionGuardMiddleware.cs` | Parses the header, builds the stream chain, maps failures to responses, metric. |
+| `GuardedStream.cs`                | Counts decoded bytes, applies the limits, marks decoder failures as corruption. |
+| `CountingStream.cs`               | Counts compressed bytes and records whether the request body itself failed.     |
+| `DecompressionGuardOptions.cs`    | Limits and their validation.                                                    |
+| `Exceptions.cs`                   | Internal exceptions, one per kind of rejection.                                 |
 
 ## Decisions
 
-Architecture decisions are recorded in [decisions/](decisions/) as numbered ADRs.
+- Limits are checked before and after each read. A read asks for at most one byte more than the size limit allows, so a large caller buffer cannot pass it.
+- Only decoder failures become `400`. An `InvalidDataException` thrown by the endpoint, and an error of the request body itself, propagate unchanged.
+- `deflate` uses `ZLibStream`, because HTTP defines that coding as the zlib format.
+- `ZstandardStream` is found by reflection: the library targets .NET 10, where the type does not exist.

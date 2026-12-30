@@ -1,0 +1,17 @@
+Third-party notices of u609-aspnet-decompression-guard
+
+This software uses the packages below. Each one keeps its own license.
+
+================================================================================
+Microsoft.AspNetCore.OpenApi 10.0.16 (nuget)
+License: MIT
+Source: https://www.nuget.org/packages/Microsoft.AspNetCore.OpenApi/10.0.16
+
+The license text was not found in the installed package.
+
+================================================================================
+Microsoft.OpenApi 2.13.0 (nuget)
+License: MIT
+Source: https://www.nuget.org/packages/Microsoft.OpenApi/2.13.0
+
+The license text was not found in the installed package.
