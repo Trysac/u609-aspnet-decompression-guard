@@ -9,28 +9,22 @@ dotnet run --project scripts/Check --  # every gate, as CI and the factory run i
 
 ## Policy
 
-- Line coverage of the library (measured by coverlet) must stay at or above 80 %; the gate fails
-  below it.
-- Tests exercise the public API. They assert every observable effect: returned values, thrown
-  exceptions (`Assert.Throws`) and their messages.
-- Property tests (FsCheck `[Property]`) state invariants such as idempotence or round trips.
+- Line coverage of the library, measured by coverlet, must stay at or above 80 %; the gate fails below it.
+- Tests exercise the public API and assert observable effects: status codes, response bodies, headers, metric values and thrown exceptions.
+- Tests are deterministic: no network, no wall clock and no dependence on test order.
 - Each bug fix starts with a failing test that reproduces it.
-- Tests are deterministic: no network, no wall clock, no dependence on test order.
 
 ## Tiers
 
-- Local tier (every gate run, coverage measured here): unit and property tests, plus conformance
-  on small fixtures kept in the repository.
-- CI tier: conformance that needs an external tool or a download. Mark the test class or method
-  with `[Trait("Category", "conformance")]`; the tests gate filters the trait out
-  (`Category!=conformance`) unless `scripts/Check` runs with `FABRICA_CI=1`, while the lint gate
-  always compiles it. The CI `conformance` job sets `FABRICA_CI=1` and runs the full suite. Tools
-  are installed by the optional `ci/conformance-setup.sh` (bash, CI only; verify every download
-  against a pinned SHA-256), and tests return early with a clear message when their tool is
-  missing.
+- Local tier: all tests in `tests/` run with `dotnet test Library.sln`. The middleware tests use `Microsoft.AspNetCore.TestHost` to run a real ASP.NET Core pipeline.
+- There is no CI-only conformance tier in this repository; no external conformance tool is used and no test requires a download.
 
 ## Layout
 
-Tests live in `tests/` in the namespace `Trysac.AspnetDecompressionGuard.Tests`, one `*Tests.cs` class per
-area. Fixtures and golden files go in `tests/fixtures/` and are copied next to the test assembly
-(read them from `AppContext.BaseDirectory`).
+Tests live in `tests/` in the namespace `Trysac.AspnetDecompressionGuard.Tests`:
+
+- `DecompressionGuardMiddlewareTests.cs`: middleware pipeline behavior for the acceptance scenarios: `gzip`, `br`, `deflate` and platform-supported `zstd`; `413` size and ratio limits; `415` for too many or unknown encodings; `400` for corrupt bodies; RFC 7807 `application/problem+json` responses; header removal; passthrough without `Content-Encoding`; and the `decompression_guard.rejected` metric read with `MeterListener`.
+- `DecodingFailureTests.cs`: corrupt bodies, zlib `deflate`, failures that are not corruption, limits on nested layers, disposal, and option validation.
+- `GuardedStreamTests.cs`: `GuardedStream` read behavior and early termination when the size or ratio limit is exceeded.
+- `MiddlewareBranchTests.cs`: option and `Content-Encoding` parsing branches.
+- `StreamBehaviorTests.cs`: `Stream` member behavior exposed by `GuardedStream`.

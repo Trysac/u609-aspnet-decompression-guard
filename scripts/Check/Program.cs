@@ -29,6 +29,8 @@ internal static class Program
     // FABRICA_CI=1 also runs the tests with the trait Category=conformance (external tools or
     // downloads); only the CI conformance job sets it, so local gates and coverage skip them.
     private const string CiTier = "FABRICA_CI";
+    private const string GeneratedCodeExclusion =
+        "DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByFile=**/*.g.cs,**/*.generated.cs";
     private const string LocalTierFilter = "Category!=conformance";
     // The factory's own Semgrep rules; Semgrep-maintained rules are never used (license).
     private const string SemgrepRules = ".semgrep/factory-rules.yml";
@@ -247,6 +249,8 @@ internal static class Program
         {
             args.AddRange(["--filter", LocalTierFilter]);
         }
+        // What a source generator writes (*.g.cs, *.generated.cs) is not code of the library: it does not count.
+        args.AddRange(["--", GeneratedCodeExclusion]);
         var test = Dotnet([.. args]);
         if (test is null)
         {
